@@ -53,12 +53,16 @@ var DC={upper:"#f97316",lower:"#a855f7",cardio:"#38bdf8",free:"#444"};
 var DBG={upper:"rgba(249,115,22,0.12)",lower:"rgba(168,85,247,0.12)",cardio:"rgba(56,189,248,0.08)",free:"rgba(255,255,255,0.02)"};
 function pad(n){return n<10?"0"+n:""+n}function cap(s){return s.charAt(0).toUpperCase()+s.slice(1)}
 function getDayType(d){var w=Math.ceil(d/7),dow=((d-1)%7)+1,odd=w%2===1;if(dow===7)return"free";if(dow===2||dow===4||dow===6)return"cardio";if(dow===1)return odd?"upper":"lower";if(dow===3)return odd?"lower":"upper";if(dow===5)return odd?"upper":"lower";return"free"}
-var db={get:function(k,d){try{var v=localStorage.getItem("bfl5_"+k);return v?JSON.parse(v):d}catch(e){return d}},set:function(k,v){localStorage.setItem("bfl5_"+k,JSON.stringify(v))}};
+var db={get:function(k,d){try{var v=localStorage.getItem("bfl5_"+k);return v?JSON.parse(v):d}catch(e){return d}},set:function(k,v){try{localStorage.setItem("bfl5_"+k,JSON.stringify(v))}catch(e){}}};
 
 // ═══ STATE ═══
-var S={view:"home",day:db.get("day",1),done:db.get("done",{}),wd:{},ag:{},wStart:null,aStart:null,timer:null,detailDay:null};
+var S={view:"home",day:db.get("day",1),done:db.get("done",{}),wd:db.get("wd",{}),ag:db.get("ag",{}),wStart:db.get("wStart",null),aStart:db.get("aStart",null),timer:null,detailDay:null};
+// Restore active view if session was in progress
+if(S.wStart){S.view="workout"}else if(S.aStart){S.view="aerobic"}
 var timerInt=null,elapsedInt=null;
 function save(){db.set("day",S.day);db.set("done",S.done)}
+function saveSession(){db.set("wd",S.wd);db.set("ag",S.ag);db.set("wStart",S.wStart);db.set("aStart",S.aStart)}
+function clearSession(){S.wd={};S.ag={};S.wStart=null;S.aStart=null;saveSession()}
 
 // ═══ SMART SUGGESTIONS — lookup last workout for same exercise ═══
 function getLastWorkout(group,exercise,setIdx){
@@ -229,34 +233,37 @@ function startTimer(secs){S.timer={total:secs,remaining:secs};render();clearInte
 function skipTimer(){clearInterval(timerInt);S.timer=null;render()}
 
 // ═══ ACTIONS ═══
-function startWorkout(){S.wd={};S.ag={};S.wStart=Date.now();S.view="workout";render()}
-function startAerobic(){S.aStart=Date.now();S.view="aerobic";render()}
-function setExFn(g,key,val){if(!S.wd[g])S.wd[g]={sets:{}};S.wd[g][key]=val}
+function startWorkout(){S.wd={};S.ag={};S.wStart=Date.now();S.view="workout";saveSession();render()}
+function startAerobic(){S.aStart=Date.now();S.view="aerobic";saveSession();render()}
+function setExFn(g,key,val){if(!S.wd[g])S.wd[g]={sets:{}};S.wd[g][key]=val;saveSession()}
 function tapInt(g,si,val){
   if(!S.wd[g])S.wd[g]={sets:{}};if(!S.wd[g].sets)S.wd[g].sets={};if(!S.wd[g].sets[si])S.wd[g].sets[si]={};
   var wEl=document.getElementById("w-"+g+"-"+si),rEl=document.getElementById("r-"+g+"-"+si);
   if(wEl)S.wd[g].sets[si].w=wEl.value;if(rEl)S.wd[g].sets[si].r=rEl.value;
-  S.wd[g].sets[si].i=val;render();
+  S.wd[g].sets[si].i=val;saveSession();render();
   setTimeout(function(){var nw=document.getElementById("w-"+g+"-"+si);if(nw&&!nw.value)nw.focus()},50);
 }
 function completeSet(g,si){
   var wEl=document.getElementById("w-"+g+"-"+si),rEl=document.getElementById("r-"+g+"-"+si);
   if(!S.wd[g])S.wd[g]={sets:{}};if(!S.wd[g].sets)S.wd[g].sets={};
   var exOpts=EX[g];if(!S.wd[g].ex1)S.wd[g].ex1=exOpts[0];if(!S.wd[g].ex2)S.wd[g].ex2=exOpts[Math.min(1,exOpts.length-1)];
-  var w=Number(wEl?wEl.value:0)||0,r=Number(rEl?rEl.value:0)||PR[si].reps,intensity=S.wd[g].sets[si]?S.wd[g].sets[si].i:0;
-  if(!w||!intensity)return;
-  S.wd[g].sets[si]={w:w,r:r,i:intensity,done:true};S.ag[g]=si+1;
+  var w=Math.round(Number(wEl?wEl.value:0))||0,r=Math.round(Number(rEl?rEl.value:0))||0,intensity=S.wd[g].sets[si]?S.wd[g].sets[si].i:0;
+  if(w<1){if(wEl){wEl.style.borderColor="#ef4444";wEl.focus()}return}
+  if(r<1)r=PR[si].reps;
+  if(r>999)r=999;if(w>9999)w=9999;
+  if(!intensity)return;
+  S.wd[g].sets[si]={w:w,r:r,i:intensity,done:true};S.ag[g]=si+1;saveSession();
   var rest=PR[si].rest;if(rest>0)startTimer(rest);else render();
 }
 function finishWorkout(){
   var elapsed=S.wStart?Date.now()-S.wStart:0;
   S.done[S.day]={dayType:getDayType(S.day),elapsed:elapsed,groups:JSON.parse(JSON.stringify(S.wd)),date:new Date().toISOString()};
-  save();S.wStart=null;S.view="home";render();
+  save();clearSession();S.view="home";render();
 }
 function finishAerobic(){
   var elapsed=S.aStart?Date.now()-S.aStart:0;
   S.done[S.day]={dayType:"cardio",elapsed:elapsed,date:new Date().toISOString()};
-  save();S.aStart=null;S.view="home";render();
+  save();clearSession();S.view="home";render();
 }
 render();
 </script>
